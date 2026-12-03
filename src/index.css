@@ -1,0 +1,125 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-obsidian: #080808;
+  --color-velvet: #101014;
+  --color-gold: #D4AF37;
+  --color-gold-bright: #F3E5AB;
+  --color-gold-bronze: #8A6D1B;
+  --color-crimson: #C8102E;
+  --color-emerald: #087443;
+  --color-ivory: #F7F3E9;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #080808;
+    color: #F7F3E9;
+    font-family: var(--font-sans);
+  }
+}
+
+/* Luxury casino subtle ambient stage backdrop */
+.vegas-backdrop {
+  background-color: #080808;
+  background-image:
+    radial-gradient(ellipse 68% 54% at 42% 48%, rgba(212, 175, 55, 0.10) 0%, rgba(200, 16, 46, 0.04) 45%, transparent 75%),
+    radial-gradient(circle at 88% 12%, rgba(8, 116, 67, 0.07) 0%, transparent 45%),
+    linear-gradient(180deg, #0B0A09 0%, #080808 55%, #050506 100%);
+}
+
+/* Casino felt & dark velvet panel texture */
+.casino-panel {
+  background: linear-gradient(165deg, rgba(22, 20, 24, 0.94) 0%, rgba(11, 11, 14, 0.97) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(243, 229, 171, 0.10),
+    0 20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.casino-panel-elevated {
+  background: linear-gradient(165deg, rgba(28, 25, 29, 0.97) 0%, rgba(12, 11, 14, 0.99) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(243, 229, 171, 0.16),
+    0 24px 64px rgba(0, 0, 0, 0.85),
+    0 0 42px rgba(212, 175, 55, 0.12);
+}
+
+/* Bevelled metallic gold primary CTA */
+.gold-cta {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #F3E5AB 0%, #D4AF37 48%, #A67F1B 100%);
+  color: #0D0A04;
+  border: 1px solid #F7ECC2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 8px 28px rgba(212, 175, 55, 0.32),
+    0 2px 6px rgba(0, 0, 0, 0.7);
+  transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.gold-cta:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 12px 36px rgba(212, 175, 55, 0.45),
+    0 4px 10px rgba(0, 0, 0, 0.8);
+}
+
+.gold-cta:active:not(:disabled) {
+  transform: translateY(1px) scale(0.99);
+}
+
+.gold-cta:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.4);
+}
+
+.gold-cta::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 80%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.65s ease;
+}
+
+.gold-cta:hover:not(:disabled)::after {
+  transform: translateX(120%);
+}
+
+/* Custom luxury thin scrollbar */
+.casino-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.casino-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 999px;
+}
+
+.casino-scroll::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 55, 0.35);
+  border-radius: 999px;
+}
+
+.casino-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 175, 55, 0.58);
+}

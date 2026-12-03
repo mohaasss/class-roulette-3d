@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: class-roulette-3d
+    runtime: static
+    buildCommand: npm install --include=dev && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: NODE_VERSION
+        value: 22.23.5
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

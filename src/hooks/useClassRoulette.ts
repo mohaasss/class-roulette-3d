@@ -1,0 +1,739 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { soundEngine } from '../audio/soundEngine';
+import { DAY_ORDER, DAY_SCHEDULE, TOTAL_SLOTS } from '../constants/wheel';
+import {
+  createPhysicsSimulation,
+  type PhysicsSimulation,
+} from '../engine/roulettePhysics';
+import type {
+  AssignmentsByDay,
+  CameraPreset,
+  DayConfig,
+  DayId,
+  DayTransitionInfo,
+  DrawHistoryEntry,
+  PersistedAppState,
+  SectorColor,
+  SpinPhase,
+  SpinPlan,
+} from '../types/roulette';
+import { exportResultsToCsv } from '../utils/csvExport';
+import { deduplicateNames } from '../utils/parser';
+import { createSpinPlan } from '../utils/rng';
+import {
+  createEmptyAssignments,
+  loadPersistedState,
+  savePersistedState,
+} from '../utils/storage';
+
+export interface LiveBallTelemetry {
+  number: number;
+  color: SectorColor;
+}
+
+function getDayConfigById(dayId: DayId): DayConfig {
+  return DAY_SCHEDULE.find((d) => d.id === dayId) ?? DAY_SCHEDULE[0];
+}
+
+function deriveFirstOpenDay(assignments: AssignmentsByDay): DayId | null {
+  for (const id of DAY_ORDER) {
+    const cfg = getDayConfigById(id);
+    if (assignments[id].length < cfg.totalSlots) {
+      return id;
+    }
+  }
+  return null;
+}
+
+export function useClassRoulette() {
+  const [persisted, setPersisted] = useState<PersistedAppState>(() => {
+    const loaded = loadPersistedState();
+    // Always resume strictly at the chronological active day on reload
+    const chronologicalDay = deriveFirstOpenDay(loaded.assignments) ?? '21/12';
+    return {
+      ...loaded,
+      selectedDay: chronologicalDay,
+    };
+  });
+
+  const [activeSimulation, setActiveSimulation] =
+    useState<PhysicsSimulation | null>(null);
+  const [activePlan, setActivePlan] = useState<SpinPlan | null>(null);
+  const [spinPhase, setSpinPhase] = useState<SpinPhase>('idle');
+  const [lastResultPlan, setLastResultPlan] = useState<SpinPlan | null>(null);
+  const [dayTransition, setDayTransition] = useState<DayTransitionInfo | null>(
+    null,
+  );
+  const [liveBall, setLiveBall] = useState<LiveBallTelemetry>({
+    number: 0,
+    color: 'green',
+  });
+  const [lastWinningSectorIndex, setLastWinningSectorIndex] = useState<
+    number | null
+  >(null);
+
+  const [isSetupOpen, setIsSetupOpen] = useState<boolean>(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [isSummaryOpen, setIsSummaryOpen] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const wheelAngleRef = useRef<number>(0);
+  const respinTimerRef = useRef<number | null>(null);
+  const transitionTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const transitionedDaysRef = useRef<Set<DayId>>(new Set());
+  const persistedRef = useRef<PersistedAppState>(persisted);
+
+  // Sync ref, audio preference & auto-save LocalStorage
+  useEffect(() => {
+    persistedRef.current = persisted;
+    soundEngine.setEnabled(persisted.soundEnabled);
+    savePersistedState(persisted);
+  }, [persisted]);
+
+  // Clean up timers on unmount
+  useEffect(() => {
+    return () => {
+      if (respinTimerRef.current !== null) {
+        window.clearTimeout(respinTimerRef.current);
+      }
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      soundEngine.stopBallRoll();
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 3400);
+  }, []);
+
+  // Strict chronological active day & slot
+  const activeDay: DayId = useMemo(() => {
+    return deriveFirstOpenDay(persisted.assignments) ?? '21/12';
+  }, [persisted.assignments]);
+
+  const activeDayConfig = useMemo(() => getDayConfigById(activeDay), [activeDay]);
+
+  const totalAssignedSlots = useMemo(() => {
+    return DAY_ORDER.reduce(
+      (sum, id) => sum + persisted.assignments[id].length,
+      0,
+    );
+  }, [persisted.assignments]);
+
+  const remainingSlots = Math.max(0, TOTAL_SLOTS - totalAssignedSlots);
+  const completionPercent = Math.round((totalAssignedSlots / TOTAL_SLOTS) * 100);
+  const allSlotsCompleted = totalAssignedSlots >= TOTAL_SLOTS;
+
+  const currentSlotNumber: number | null = useMemo(() => {
+    if (allSlotsCompleted) return null;
+    const count = persisted.assignments[activeDay].length;
+    return count < activeDayConfig.totalSlots ? count + 1 : null;
+  }, [activeDay, activeDayConfig.totalSlots, allSlotsCompleted, persisted.assignments]);
+
+  const isSpinning =
+    spinPhase === 'spinning' ||
+    spinPhase === 'dropping' ||
+    spinPhase === 'settling' ||
+    spinPhase === 'respin-notice' ||
+    spinPhase === 'day-transition';
+
+  const canEditParticipants =
+    persisted.history.length === 0 && !isSpinning && lastResultPlan === null;
+
+  // Inspection tab in SidePanel (allows viewing any day's slots without altering chronological draw order)
+  const inspectDay = useCallback(
+    (dayId: DayId) => {
+      if (isSpinning) return;
+      soundEngine.playUiClick();
+      setPersisted((prev) => ({ ...prev, selectedDay: dayId }));
+    },
+    [isSpinning],
+  );
+
+  const toggleSound = useCallback(() => {
+    setPersisted((prev) => {
+      const next = !prev.soundEnabled;
+      soundEngine.setEnabled(next);
+      if (next) {
+        soundEngine.unlock();
+        soundEngine.playUiClick();
+      }
+      return { ...prev, soundEnabled: next };
+    });
+  }, []);
+
+  const setCameraPreset = useCallback((preset: CameraPreset) => {
+    soundEngine.playUiClick();
+    setPersisted((prev) => ({ ...prev, cameraPreset: preset }));
+  }, []);
+
+  // Participant editing (before draws begin)
+  const confirmParticipantList = useCallback(
+    (names: string[]) => {
+      if (!canEditParticipants) {
+        showToast('Lista bloccata: annulla o resetta le estrazioni per modificare.');
+        return;
+      }
+      const { names: cleaned } = deduplicateNames(names);
+      setPersisted((prev) => ({
+        ...prev,
+        participants: cleaned,
+        availableParticipants: cleaned,
+      }));
+      setIsSetupOpen(false);
+      showToast(
+        cleaned.length > 0
+          ? `Lista confermata: ${cleaned.length} partecipanti pronti.`
+          : 'Lista partecipanti svuotata.',
+      );
+    },
+    [canEditParticipants, showToast],
+  );
+
+  const addSingleParticipant = useCallback(
+    (rawName: string): { ok: boolean; error?: string } => {
+      if (!canEditParticipants) {
+        return {
+          ok: false,
+          error: 'Impossibile modificare la lista dopo l’inizio delle estrazioni.',
+        };
+      }
+      const cleaned = rawName.replace(/\s+/g, ' ').trim();
+      if (!cleaned) return { ok: false, error: 'Inserisci un nome valido.' };
+
+      const exists = persisted.participants.some(
+        (p) => p.toLocaleLowerCase('it-IT') === cleaned.toLocaleLowerCase('it-IT'),
+      );
+      if (exists) {
+        return { ok: false, error: 'Questo partecipante è già presente in lista.' };
+      }
+
+      setPersisted((prev) => {
+        const nextList = [...prev.participants, cleaned];
+        return {
+          ...prev,
+          participants: nextList,
+          availableParticipants: nextList,
+        };
+      });
+      return { ok: true };
+    },
+    [canEditParticipants, persisted.participants],
+  );
+
+  const renameParticipant = useCallback(
+    (index: number, newName: string): { ok: boolean; error?: string } => {
+      if (!canEditParticipants) {
+        return { ok: false, error: 'Lista bloccata durante le estrazioni.' };
+      }
+      const cleaned = newName.replace(/\s+/g, ' ').trim();
+      if (!cleaned) return { ok: false, error: 'Il nome non può essere vuoto.' };
+
+      const duplicate = persisted.participants.some(
+        (p, idx) =>
+          idx !== index &&
+          p.toLocaleLowerCase('it-IT') === cleaned.toLocaleLowerCase('it-IT'),
+      );
+      if (duplicate) {
+        return { ok: false, error: 'Nome già presente in lista.' };
+      }
+
+      setPersisted((prev) => {
+        const nextList = prev.participants.map((p, idx) =>
+          idx === index ? cleaned : p,
+        );
+        return {
+          ...prev,
+          participants: nextList,
+          availableParticipants: nextList,
+        };
+      });
+      return { ok: true };
+    },
+    [canEditParticipants, persisted.participants],
+  );
+
+  const removeParticipant = useCallback(
+    (index: number) => {
+      if (!canEditParticipants) return;
+      setPersisted((prev) => {
+        const nextList = prev.participants.filter((_, idx) => idx !== index);
+        return {
+          ...prev,
+          participants: nextList,
+          availableParticipants: nextList,
+        };
+      });
+    },
+    [canEditParticipants],
+  );
+
+  // Launch a spin for an explicit chronological day/slot
+  const launchSpinInternal = useCallback(
+    (dayId: DayId, slotNumber: number, available: readonly string[]) => {
+      const plan = createSpinPlan({
+        availableParticipants: available,
+        dayId,
+        slotNumber,
+        wheelStartAngle: wheelAngleRef.current,
+        ballStartAngle: wheelAngleRef.current + Math.PI * 0.72,
+      });
+
+      const sim = createPhysicsSimulation(plan);
+      setActivePlan(plan);
+      setActiveSimulation(sim);
+      setLastResultPlan(null);
+      setDayTransition(null);
+      setSpinPhase('spinning');
+      // Ensure SidePanel focuses the active chronological day while spinning
+      setPersisted((prev) =>
+        prev.selectedDay === dayId ? prev : { ...prev, selectedDay: dayId },
+      );
+    },
+    [],
+  );
+
+  const startSpin = useCallback(() => {
+    // Safety rules: prevent spinning while active, pending result confirmation, or day transitioning
+    if (isSpinning || lastResultPlan !== null || dayTransition !== null) return;
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+
+    if (persisted.participants.length === 0) {
+      setIsSetupOpen(true);
+      showToast('Inserisci prima i nomi degli studenti per iniziare.');
+      return;
+    }
+
+    const chronologicalDay = deriveFirstOpenDay(persisted.assignments);
+    if (!chronologicalDay) {
+      setIsSummaryOpen(true);
+      showToast('Tutti i 20 slot sono già stati assegnati!');
+      return;
+    }
+
+    if (persisted.availableParticipants.length === 0) {
+      showToast('Tutti i partecipanti inseriti sono già stati estratti.');
+      return;
+    }
+
+    const cfg = getDayConfigById(chronologicalDay);
+    const assignedCount = persisted.assignments[chronologicalDay].length;
+    if (assignedCount >= cfg.totalSlots) {
+      showToast('Questo giorno è già stato completato.');
+      return;
+    }
+
+    const nextSlot = assignedCount + 1;
+    launchSpinInternal(chronologicalDay, nextSlot, persisted.availableParticipants);
+  }, [
+    dayTransition,
+    isSpinning,
+    lastResultPlan,
+    launchSpinInternal,
+    persisted.assignments,
+    persisted.availableParticipants,
+    persisted.participants.length,
+    showToast,
+  ]);
+
+  const handleSpinProgress = useCallback(
+    (info: {
+      phase: SpinPhase;
+      currentNumber: number;
+      currentColor: SectorColor;
+    }) => {
+      setSpinPhase(info.phase);
+      setLiveBall({
+        number: info.currentNumber,
+        color: info.currentColor,
+      });
+    },
+    [],
+  );
+
+  const handleSpinComplete = useCallback(
+    (plan: SpinPlan) => {
+      setActiveSimulation(null);
+      setLastWinningSectorIndex(plan.winningSectorIndex);
+      setLiveBall({
+        number: plan.winningNumber,
+        color: plan.winningColor,
+      });
+
+      const nowIso = new Date().toISOString();
+
+      if (plan.isRespin) {
+        // 0 Verde: special event -> record spin, do NOT consume slot or participant, auto-respin!
+        soundEngine.playZeroRespinChime();
+        setSpinPhase('respin-notice');
+        setLastResultPlan(plan);
+
+        setPersisted((prev) => {
+          const entry: DrawHistoryEntry = {
+            id: plan.spinId,
+            sequence: prev.history.length + 1,
+            dayId: plan.dayId,
+            slotNumber: null,
+            redCandidate: plan.redCandidate,
+            blackCandidate: plan.blackCandidate,
+            winningNumber: plan.winningNumber,
+            winningColor: plan.winningColor,
+            winnerName: null,
+            isRespin: true,
+            timestamp: nowIso,
+          };
+          return {
+            ...prev,
+            history: [...prev.history, entry],
+          };
+        });
+
+        if (respinTimerRef.current !== null) {
+          window.clearTimeout(respinTimerRef.current);
+        }
+        respinTimerRef.current = window.setTimeout(() => {
+          const latest = persistedRef.current;
+          if (latest.availableParticipants.length === 0) return;
+          const chronologicalDay = deriveFirstOpenDay(latest.assignments);
+          if (!chronologicalDay) return;
+          const slotNum = latest.assignments[chronologicalDay].length + 1;
+          launchSpinInternal(
+            chronologicalDay,
+            slotNum,
+            latest.availableParticipants,
+          );
+        }, 2300);
+        return;
+      }
+
+      // Valid Red or Black draw! Save immediately and prevent duplicate slot overwrite.
+      const winColor = plan.winningColor as 'red' | 'black';
+      const winnerName = plan.winnerName!;
+      soundEngine.playWinChime(winColor);
+
+      setSpinPhase('result');
+      setLastResultPlan(plan);
+
+      setPersisted((prev) => {
+        const dayCfg = getDayConfigById(plan.dayId);
+        const existingDaySlots = prev.assignments[plan.dayId];
+        const chronologicalCheck = deriveFirstOpenDay(prev.assignments);
+
+        // Safety guard: never overlap days, never exceed day's slots, never duplicate a slot
+        if (
+          chronologicalCheck !== plan.dayId ||
+          existingDaySlots.length >= dayCfg.totalSlots ||
+          existingDaySlots.some((s) => s.slotNumber === plan.slotNumber)
+        ) {
+          return prev;
+        }
+
+        const nextDaySlots = [
+          ...existingDaySlots,
+          {
+            slotNumber: plan.slotNumber,
+            studentName: winnerName,
+            winningNumber: plan.winningNumber,
+            winningColor: winColor,
+            drawId: plan.spinId,
+            timestamp: nowIso,
+          },
+        ];
+
+        const nextAssignments: AssignmentsByDay = {
+          ...prev.assignments,
+          [plan.dayId]: nextDaySlots,
+        };
+
+        const nextAvailable = prev.availableParticipants.filter(
+          (name) => name !== winnerName,
+        );
+
+        const entry: DrawHistoryEntry = {
+          id: plan.spinId,
+          sequence: prev.history.length + 1,
+          dayId: plan.dayId,
+          slotNumber: plan.slotNumber,
+          redCandidate: plan.redCandidate,
+          blackCandidate: plan.blackCandidate,
+          winningNumber: plan.winningNumber,
+          winningColor: plan.winningColor,
+          winnerName,
+          isRespin: false,
+          timestamp: nowIso,
+        };
+
+        const nextActiveDay = deriveFirstOpenDay(nextAssignments) ?? '21/12';
+
+        const nextState: PersistedAppState = {
+          ...prev,
+          assignments: nextAssignments,
+          availableParticipants: nextAvailable,
+          history: [...prev.history, entry],
+          selectedDay: nextActiveDay,
+        };
+        // Persist synchronously right away before allowing next draw
+        savePersistedState(nextState);
+        return nextState;
+      });
+    },
+    [launchSpinInternal],
+  );
+
+  const dismissDayTransition = useCallback(() => {
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+    setDayTransition(null);
+    setSpinPhase('idle');
+  }, []);
+
+  const nextDraw = useCallback(() => {
+    soundEngine.playUiClick();
+    const completedPlan = lastResultPlan;
+    setLastResultPlan(null);
+    setActivePlan(null);
+
+    const latest = persistedRef.current;
+    const nextOpenDay = deriveFirstOpenDay(latest.assignments);
+
+    // All 20 slots assigned -> show ALL DRAWS COMPLETED final summary screen!
+    if (!nextOpenDay) {
+      setSpinPhase('idle');
+      setIsSummaryOpen(true);
+      return;
+    }
+
+    // Check if the draw we just confirmed completed its day, triggering the single animated day transition!
+    if (completedPlan && !completedPlan.isRespin) {
+      const completedCfg = getDayConfigById(completedPlan.dayId);
+      const isNowComplete =
+        latest.assignments[completedPlan.dayId].length >= completedCfg.totalSlots;
+
+      if (
+        isNowComplete &&
+        completedPlan.dayId !== nextOpenDay &&
+        !transitionedDaysRef.current.has(completedPlan.dayId)
+      ) {
+        transitionedDaysRef.current.add(completedPlan.dayId);
+        const nextCfg = getDayConfigById(nextOpenDay);
+        setDayTransition({
+          completedDay: completedCfg,
+          nextDay: nextCfg,
+        });
+        setSpinPhase('day-transition');
+        setPersisted((prev) => ({ ...prev, selectedDay: nextOpenDay }));
+
+        if (transitionTimerRef.current !== null) {
+          window.clearTimeout(transitionTimerRef.current);
+        }
+        transitionTimerRef.current = window.setTimeout(() => {
+          setDayTransition(null);
+          setSpinPhase('idle');
+          transitionTimerRef.current = null;
+        }, 3100);
+        return;
+      }
+    }
+
+    setPersisted((prev) => ({ ...prev, selectedDay: nextOpenDay }));
+    setSpinPhase('idle');
+  }, [lastResultPlan]);
+
+  const undoLastDraw = useCallback(() => {
+    if (isSpinning || persisted.history.length === 0) return;
+    soundEngine.playUiClick();
+
+    if (respinTimerRef.current !== null) {
+      window.clearTimeout(respinTimerRef.current);
+      respinTimerRef.current = null;
+    }
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+
+    setLastResultPlan(null);
+    setActivePlan(null);
+    setDayTransition(null);
+    setSpinPhase('idle');
+    setLastWinningSectorIndex(null);
+
+    setPersisted((prev) => {
+      if (prev.history.length === 0) return prev;
+      const lastEntry = prev.history[prev.history.length - 1];
+      const nextHistory = prev.history.slice(0, -1);
+
+      if (lastEntry.isRespin || !lastEntry.winnerName) {
+        return {
+          ...prev,
+          history: nextHistory,
+        };
+      }
+
+      // Allow day transition again if we undid the final slot of that day
+      transitionedDaysRef.current.delete(lastEntry.dayId);
+
+      const daySlots = prev.assignments[lastEntry.dayId].filter(
+        (s) => s.drawId !== lastEntry.id,
+      );
+
+      const nextAssignments: AssignmentsByDay = {
+        ...prev.assignments,
+        [lastEntry.dayId]: daySlots,
+      };
+
+      const restoredAvailable = prev.availableParticipants.includes(
+        lastEntry.winnerName,
+      )
+        ? prev.availableParticipants
+        : [...prev.availableParticipants, lastEntry.winnerName];
+
+      const orderedAvailable = prev.participants.filter((p) =>
+        restoredAvailable.includes(p),
+      );
+
+      const restoredActiveDay = deriveFirstOpenDay(nextAssignments) ?? '21/12';
+
+      return {
+        ...prev,
+        assignments: nextAssignments,
+        availableParticipants: orderedAvailable,
+        history: nextHistory,
+        selectedDay: restoredActiveDay,
+      };
+    });
+
+    showToast('Ultima estrazione annullata e slot ripristinato.');
+  }, [isSpinning, persisted.history.length, showToast]);
+
+  const resetDrawsOnly = useCallback(() => {
+    if (respinTimerRef.current !== null) {
+      window.clearTimeout(respinTimerRef.current);
+      respinTimerRef.current = null;
+    }
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+    transitionedDaysRef.current.clear();
+    soundEngine.stopBallRoll();
+    soundEngine.playUiClick();
+
+    setActiveSimulation(null);
+    setActivePlan(null);
+    setLastResultPlan(null);
+    setDayTransition(null);
+    setSpinPhase('idle');
+    setLastWinningSectorIndex(null);
+    setIsSummaryOpen(false);
+
+    setPersisted((prev) => ({
+      ...prev,
+      availableParticipants: [...prev.participants],
+      assignments: createEmptyAssignments(),
+      history: [],
+      selectedDay: '11/12',
+    }));
+
+    showToast('Estrazioni azzerate. Ripartenza automatica dall’11/12.');
+  }, [showToast]);
+
+  const resetAll = useCallback(() => {
+    if (respinTimerRef.current !== null) {
+      window.clearTimeout(respinTimerRef.current);
+      respinTimerRef.current = null;
+    }
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+    transitionedDaysRef.current.clear();
+    soundEngine.stopBallRoll();
+    soundEngine.playUiClick();
+
+    setActiveSimulation(null);
+    setActivePlan(null);
+    setLastResultPlan(null);
+    setDayTransition(null);
+    setSpinPhase('idle');
+    setLastWinningSectorIndex(null);
+    setIsSummaryOpen(false);
+    setIsHistoryOpen(false);
+
+    setPersisted((prev) => ({
+      ...prev,
+      participants: [],
+      availableParticipants: [],
+      assignments: createEmptyAssignments(),
+      history: [],
+      selectedDay: '11/12',
+    }));
+
+    showToast('Applicazione resettata completamente.');
+  }, [showToast]);
+
+  const handleExportCsv = useCallback(() => {
+    soundEngine.playUiClick();
+    exportResultsToCsv(persisted.assignments);
+    showToast('Risultati esportati in CSV.');
+  }, [persisted.assignments, showToast]);
+
+  return {
+    state: persisted,
+    activeDay,
+    activeDayConfig,
+    currentSlotNumber,
+    activeSimulation,
+    activePlan,
+    spinPhase,
+    lastResultPlan,
+    dayTransition,
+    liveBall,
+    lastWinningSectorIndex,
+    isSpinning,
+    canEditParticipants,
+    totalAssignedSlots,
+    remainingSlots,
+    completionPercent,
+    allSlotsCompleted,
+    wheelAngleRef,
+    isSetupOpen,
+    setIsSetupOpen,
+    isHistoryOpen,
+    setIsHistoryOpen,
+    isSummaryOpen,
+    setIsSummaryOpen,
+    toastMessage,
+    showToast,
+    inspectDay,
+    toggleSound,
+    setCameraPreset,
+    confirmParticipantList,
+    addSingleParticipant,
+    renameParticipant,
+    removeParticipant,
+    startSpin,
+    handleSpinProgress,
+    handleSpinComplete,
+    nextDraw,
+    dismissDayTransition,
+    undoLastDraw,
+    resetDrawsOnly,
+    resetAll,
+    handleExportCsv,
+  };
+}
