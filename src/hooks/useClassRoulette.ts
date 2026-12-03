@@ -166,7 +166,10 @@ export function useClassRoulette() {
     spinPhase === 'day-transition';
 
   const canEditParticipants =
-    persisted.history.length === 0 && !isSpinning && lastResultPlan === null;
+    persisted.history.length === 0 &&
+    totalAssignedSlots === 0 &&
+    !isSpinning &&
+    lastResultPlan === null;
 
   const eligibleParticipants = useMemo(() => {
     const absentSet = new Set(persisted.unavailableByDay[activeDay] ?? []);
@@ -226,6 +229,112 @@ export function useClassRoulette() {
       });
     },
     [isSpinning],
+  );
+
+  const assignParticipantToDay = useCallback(
+    (dayId: DayId, studentName: string) => {
+      if (isSpinning || lastResultPlan !== null || dayTransition !== null) return;
+      const dayCfg = getDayConfigById(dayId);
+      const currentDaySlots = persisted.assignments[dayId];
+      if (currentDaySlots.length >= dayCfg.totalSlots) {
+        showToast(`Il ${dayCfg.label} ha già tutti gli slot occupati.`);
+        return;
+      }
+      if (!persisted.availableParticipants.includes(studentName)) {
+        showToast('Partecipante non disponibile.');
+        return;
+      }
+
+      soundEngine.playUiClick();
+      const nowIso = new Date().toISOString();
+      const nextSlotNumber = currentDaySlots.length + 1;
+
+      setPersisted((prev) => {
+        const existing = prev.assignments[dayId];
+        if (
+          existing.length >= dayCfg.totalSlots ||
+          !prev.availableParticipants.includes(studentName)
+        ) {
+          return prev;
+        }
+        const nextAssignments: AssignmentsByDay = {
+          ...prev.assignments,
+          [dayId]: [
+            ...existing,
+            {
+              slotNumber: nextSlotNumber,
+              studentName,
+              winningNumber: 0,
+              winningColor: 'red',
+              drawId: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              timestamp: nowIso,
+              isManualChoice: true,
+            },
+          ],
+        };
+        const nextAvailable = prev.availableParticipants.filter(
+          (n) => n !== studentName,
+        );
+        return {
+          ...prev,
+          assignments: nextAssignments,
+          availableParticipants: nextAvailable,
+        };
+      });
+
+      showToast(
+        `${studentName} assegnato al ${dayCfg.label} (Slot ${nextSlotNumber}/${dayCfg.totalSlots}).`,
+      );
+    },
+    [
+      dayTransition,
+      isSpinning,
+      lastResultPlan,
+      persisted.assignments,
+      persisted.availableParticipants,
+      showToast,
+    ],
+  );
+
+  const removeManualAssignment = useCallback(
+    (dayId: DayId, drawId: string) => {
+      if (isSpinning || lastResultPlan !== null || dayTransition !== null) return;
+      soundEngine.playUiClick();
+
+      setPersisted((prev) => {
+        const target = prev.assignments[dayId].find(
+          (s) => s.drawId === drawId && s.isManualChoice,
+        );
+        if (!target) return prev;
+
+        const remainingDaySlots = prev.assignments[dayId]
+          .filter((s) => s.drawId !== drawId)
+          .map((s, idx) => ({ ...s, slotNumber: idx + 1 }));
+
+        const nextAssignments: AssignmentsByDay = {
+          ...prev.assignments,
+          [dayId]: remainingDaySlots,
+        };
+
+        const restoredPool = prev.availableParticipants.includes(
+          target.studentName,
+        )
+          ? prev.availableParticipants
+          : [...prev.availableParticipants, target.studentName];
+        const orderedAvailable = prev.participants.filter((p) =>
+          restoredPool.includes(p),
+        );
+
+        return {
+          ...prev,
+          assignments: nextAssignments,
+          availableParticipants: orderedAvailable,
+        };
+      });
+
+      showToast('Assegnazione manuale rimossa.');
+    },
+    [dayTransition, isSpinning, lastResultPlan, showToast],
   );
 
   // Inspection tab in SidePanel (allows viewing any day's slots without altering chronological draw order)
@@ -852,6 +961,8 @@ export function useClassRoulette() {
     removeParticipant,
     shufflePendingPair,
     toggleParticipantAbsence,
+    assignParticipantToDay,
+    removeManualAssignment,
     startSpin,
     handleSpinProgress,
     handleSpinComplete,

@@ -1,15 +1,18 @@
 import {
+  CalendarCheck,
   CalendarDays,
   CheckCircle2,
   Clock,
   Edit3,
   Lock,
+  Plus,
   Search,
   Sparkles,
   Undo2,
   UserCheck,
   UserX,
   Users,
+  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DAY_ORDER, DAY_SCHEDULE, TOTAL_SLOTS } from '../constants/wheel';
@@ -38,6 +41,8 @@ interface SidePanelProps {
   historyCount: number;
   onInspectDay: (dayId: DayId) => void;
   onToggleAbsence: (dayId: DayId, studentName: string) => void;
+  onAssignToDay: (dayId: DayId, studentName: string) => void;
+  onRemoveManualAssignment: (dayId: DayId, drawId: string) => void;
   onOpenSetup: () => void;
   onUndoLastDraw: () => void;
 }
@@ -60,10 +65,13 @@ export function SidePanel({
   historyCount,
   onInspectDay,
   onToggleAbsence,
+  onAssignToDay,
+  onRemoveManualAssignment,
   onOpenSetup,
   onUndoLastDraw,
 }: SidePanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedStudentForDay, setSelectedStudentForDay] = useState('');
 
   const viewedConfig = useMemo(
     () => DAY_SCHEDULE.find((d) => d.id === viewedDay) ?? DAY_SCHEDULE[0],
@@ -314,23 +322,86 @@ export function SidePanel({
                       </div>
 
                       {found && (
-                        <div className="ml-2 flex shrink-0 items-center gap-1.5 rounded-md border border-white/10 bg-[#080808] px-2 py-0.5">
-                          <span
-                            className={`h-2.5 w-2.5 rounded-full ${
-                              found.winningColor === 'red'
-                                ? 'bg-[#C8102E]'
-                                : 'border border-[#D4AF37]/70 bg-[#111114]'
-                            }`}
-                          />
-                          <span className="font-mono text-[11px] font-bold text-[#F3E5AB]">
-                            {found.winningNumber}
-                          </span>
+                        <div className="ml-2 flex shrink-0 items-center gap-1.5">
+                          {found.isManualChoice ? (
+                            <>
+                              <span className="inline-flex items-center gap-1 rounded-md border border-[#D4AF37]/40 bg-[#D4AF37]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#F3E5AB]">
+                                <CalendarCheck className="h-3 w-3" />
+                                Scelta
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isSpinning}
+                                onClick={() =>
+                                  onRemoveManualAssignment(viewedDay, found.drawId)
+                                }
+                                title="Rimuovi assegnazione manuale"
+                                className="rounded p-0.5 text-[#F7F3E9]/50 transition hover:bg-[#C8102E]/25 hover:text-[#FCA5A5] disabled:opacity-40"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <div className="flex items-center gap-1.5 rounded-md border border-white/10 bg-[#080808] px-2 py-0.5">
+                              <span
+                                className={`h-2.5 w-2.5 rounded-full ${
+                                  found.winningColor === 'red'
+                                    ? 'bg-[#C8102E]'
+                                    : 'border border-[#D4AF37]/70 bg-[#111114]'
+                                }`}
+                              />
+                              <span className="font-mono text-[11px] font-bold text-[#F3E5AB]">
+                                {found.winningNumber}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
                   );
                 })}
               </div>
+
+              {!isViewedFull && availableParticipants.length > 0 && (
+                <div className="mt-2.5 flex items-center gap-1.5 border-t border-white/10 pt-2.5">
+                  <select
+                    aria-label={`Assegna manualmente al ${viewedConfig.label}`}
+                    value={
+                      availableParticipants.includes(selectedStudentForDay)
+                        ? selectedStudentForDay
+                        : ''
+                    }
+                    disabled={isSpinning}
+                    onChange={(e) => setSelectedStudentForDay(e.target.value)}
+                    className="min-w-0 flex-1 rounded-lg border border-[#D4AF37]/30 bg-[#0A0A0D] px-2.5 py-1.5 text-xs text-[#F7F3E9] focus:border-[#D4AF37] focus:outline-none disabled:opacity-40"
+                  >
+                    <option value="">
+                      + Chi sceglie il {viewedConfig.label}...
+                    </option>
+                    {availableParticipants.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={
+                      isSpinning ||
+                      !availableParticipants.includes(selectedStudentForDay)
+                    }
+                    onClick={() => {
+                      if (!selectedStudentForDay) return;
+                      onAssignToDay(viewedDay, selectedStudentForDay);
+                      setSelectedStudentForDay('');
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#D4AF37]/50 bg-[#D4AF37]/20 px-2.5 py-1.5 text-[11px] font-bold text-[#F3E5AB] transition hover:bg-[#D4AF37]/30 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Assegna</span>
+                  </button>
+                </div>
+              )}
             </div>
           );
         })()}

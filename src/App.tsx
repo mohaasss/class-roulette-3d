@@ -123,6 +123,8 @@ export default function App() {
             historyCount={roulette.state.history.length}
             onInspectDay={roulette.inspectDay}
             onToggleAbsence={roulette.toggleParticipantAbsence}
+            onAssignToDay={roulette.assignParticipantToDay}
+            onRemoveManualAssignment={roulette.removeManualAssignment}
             onOpenSetup={() => roulette.setIsSetupOpen(true)}
             onUndoLastDraw={roulette.undoLastDraw}
           />

@@ -31,8 +31,12 @@ export function exportResultsToCsv(assignments: AssignmentsByDay): void {
           day.title,
           `${slot}/${day.totalSlots}`,
           found.studentName,
-          String(found.winningNumber),
-          found.winningColor === 'red' ? 'Rosso' : 'Nero',
+          found.isManualChoice ? '—' : String(found.winningNumber),
+          found.isManualChoice
+            ? 'Scelta data'
+            : found.winningColor === 'red'
+              ? 'Rosso'
+              : 'Nero',
           new Date(found.timestamp).toLocaleString('it-IT'),
         ]);
       } else {

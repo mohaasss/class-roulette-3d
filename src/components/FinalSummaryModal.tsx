@@ -195,13 +195,16 @@ export function FinalSummaryModal({
                           {found && (
                             <span
                               className={`ml-2 inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold ${
-                                found.winningColor === 'red'
-                                  ? 'bg-[#C8102E]/30 text-[#FECACA]'
-                                  : 'border border-[#D4AF37]/40 bg-[#080808] text-[#F3E5AB]'
+                                found.isManualChoice
+                                  ? 'border border-[#D4AF37]/45 bg-[#D4AF37]/15 text-[#F3E5AB]'
+                                  : found.winningColor === 'red'
+                                    ? 'bg-[#C8102E]/30 text-[#FECACA]'
+                                    : 'border border-[#D4AF37]/40 bg-[#080808] text-[#F3E5AB]'
                               }`}
                             >
-                              #{found.winningNumber}{' '}
-                              {found.winningColor === 'red' ? 'ROSSO' : 'NERO'}
+                              {found.isManualChoice
+                                ? 'SCELTA DATA'
+                                : `#${found.winningNumber} ${found.winningColor === 'red' ? 'ROSSO' : 'NERO'}`}
                             </span>
                           )}
                         </div>

@@ -27,6 +27,7 @@ export interface SlotAssignment {
   winningColor: 'red' | 'black';
   drawId: string;
   timestamp: string;
+  isManualChoice?: boolean;
 }
 
 export interface DrawHistoryEntry {
