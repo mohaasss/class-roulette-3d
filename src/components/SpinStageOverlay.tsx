@@ -1,8 +1,9 @@
-import { Camera, Play, Sparkles, Trophy, UserPlus } from 'lucide-react';
+import { Camera, Play, Shuffle, Sparkles, Trophy, UserPlus } from 'lucide-react';
 import { TOTAL_SLOTS } from '../constants/wheel';
 import type { LiveBallTelemetry } from '../hooks/useClassRoulette';
 import type {
   CameraPreset,
+  CandidatePair,
   DayConfig,
   SpinPhase,
   SpinPlan,
@@ -17,13 +18,16 @@ interface SpinStageOverlayProps {
   allSlotsCompleted: boolean;
   participantsCount: number;
   availableCount: number;
+  eligibleCount: number;
   spinPhase: SpinPhase;
   isSpinning: boolean;
   activePlan: SpinPlan | null;
+  pendingPair: CandidatePair | null;
   lastResultPlan: SpinPlan | null;
   liveBall: LiveBallTelemetry;
   cameraPreset: CameraPreset;
   onChangeCameraPreset: (preset: CameraPreset) => void;
+  onShufflePair: () => void;
   onStartSpin: () => void;
   onNextDraw: () => void;
   onOpenSetup: () => void;
@@ -58,19 +62,25 @@ export function SpinStageOverlay({
   allSlotsCompleted,
   participantsCount,
   availableCount,
+  eligibleCount,
   spinPhase,
   isSpinning,
   activePlan,
+  pendingPair,
   lastResultPlan,
   liveBall,
   cameraPreset,
   onChangeCameraPreset,
+  onShufflePair,
   onStartSpin,
   onNextDraw,
   onOpenSetup,
   onOpenSummary,
 }: SpinStageOverlayProps) {
   const displayPlan = activePlan ?? lastResultPlan;
+  const duelPair: CandidatePair | null =
+    displayPlan ?? (spinPhase === 'idle' && !allSlotsCompleted ? pendingPair : null);
+  const isPreSpinPreview = !displayPlan && duelPair !== null;
 
   const ballColorDot =
     liveBall.color === 'green'
@@ -148,13 +158,13 @@ export function SpinStageOverlay({
 
       {/* Bottom Stage HUD: Candidates Duel + Live Ball Indicator + Primary CTA */}
       <div className="flex flex-col items-center gap-3">
-        {/* Candidates at stake during active spin or just-finished spin */}
-        {displayPlan && (
+        {/* Candidates at stake before, during, or right after spin */}
+        {duelPair && (
           <div className="pointer-events-auto grid w-full max-w-2xl grid-cols-[1fr_auto_1fr] items-center gap-2 rounded-2xl border border-[#D4AF37]/40 bg-[#0A0A0D]/88 px-3 py-2.5 backdrop-blur-md shadow-[0_14px_40px_rgba(0,0,0,0.8)] sm:gap-4 sm:px-5">
             {/* Red Candidate */}
             <div
               className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 transition ${
-                spinPhase === 'result' && displayPlan.winningColor === 'red'
+                spinPhase === 'result' && displayPlan?.winningColor === 'red'
                   ? 'border-[#F3E5AB] bg-[#C8102E]/35 shadow-[0_0_24px_rgba(200,16,46,0.45)]'
                   : 'border-[#C8102E]/45 bg-[#C8102E]/15'
               }`}
@@ -165,22 +175,42 @@ export function SpinStageOverlay({
                   Rosso
                 </div>
                 <div className="truncate text-xs font-bold text-[#F7F3E9] sm:text-sm">
-                  {displayPlan.redCandidate}
+                  {duelPair.redCandidate}
                 </div>
               </div>
             </div>
 
-            {/* Center Live Ball Indicator */}
+            {/* Center Live Ball Indicator or Pre-Spin VS + Shuffle */}
             <div className="flex flex-col items-center px-1 text-center">
-              <div
-                id="live-ball-indicator"
-                className="flex items-center gap-2 rounded-full border border-[#D4AF37]/50 bg-[#141318] px-3 py-1"
-              >
-                <span className={`h-3 w-3 rounded-full border ${ballColorDot}`} />
-                <span className="font-mono text-sm font-bold tabular-nums text-[#F3E5AB]">
-                  {liveBall.number}
-                </span>
-              </div>
+              {isPreSpinPreview ? (
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded-full border border-[#D4AF37]/45 bg-[#141318] px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-[#F3E5AB]">
+                    VS
+                  </span>
+                  {eligibleCount >= 2 && (
+                    <button
+                      id="btn-shuffle-pair"
+                      type="button"
+                      onClick={onShufflePair}
+                      title="Cambia coppia Rosso/Nero"
+                      aria-label="Cambia coppia Rosso/Nero"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#D4AF37]/40 bg-[#18161C] text-[#F3E5AB] transition hover:border-[#D4AF37] hover:bg-[#242018]"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div
+                  id="live-ball-indicator"
+                  className="flex items-center gap-2 rounded-full border border-[#D4AF37]/50 bg-[#141318] px-3 py-1"
+                >
+                  <span className={`h-3 w-3 rounded-full border ${ballColorDot}`} />
+                  <span className="font-mono text-sm font-bold tabular-nums text-[#F3E5AB]">
+                    {liveBall.number}
+                  </span>
+                </div>
+              )}
               <span className="mt-1 hidden text-[10px] font-medium tracking-wide text-[#F7F3E9]/65 sm:block">
                 {getPhaseLabel(spinPhase)}
               </span>
@@ -189,7 +219,7 @@ export function SpinStageOverlay({
             {/* Black Candidate */}
             <div
               className={`flex items-center justify-end gap-2.5 rounded-xl border px-3 py-2 text-right transition ${
-                spinPhase === 'result' && displayPlan.winningColor === 'black'
+                spinPhase === 'result' && displayPlan?.winningColor === 'black'
                   ? 'border-[#F3E5AB] bg-[#24242C]/90 shadow-[0_0_24px_rgba(212,175,55,0.35)]'
                   : 'border-white/15 bg-[#16161B]/80'
               }`}
@@ -199,7 +229,7 @@ export function SpinStageOverlay({
                   Nero
                 </div>
                 <div className="truncate text-xs font-bold text-[#F7F3E9] sm:text-sm">
-                  {displayPlan.blackCandidate}
+                  {duelPair.blackCandidate}
                 </div>
               </div>
               <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[#D4AF37]/60 bg-[#0B0B0E]" />
@@ -244,7 +274,12 @@ export function SpinStageOverlay({
               id="btn-start-spin"
               type="button"
               onClick={onStartSpin}
-              disabled={isSpinning || availableCount === 0 || allSlotsCompleted}
+              disabled={
+                isSpinning ||
+                availableCount === 0 ||
+                eligibleCount === 0 ||
+                allSlotsCompleted
+              }
               className="gold-cta inline-flex items-center gap-3 rounded-full px-9 py-3.5 font-display text-sm font-extrabold tracking-[0.18em] sm:text-base"
             >
               <Play className="h-5 w-5 fill-current" />
@@ -257,7 +292,9 @@ export function SpinStageOverlay({
                       ? 'ROULETTE IN CORSO...'
                       : availableCount === 0
                         ? 'NESSUN PARTECIPANTE RIMASTO'
-                        : 'START SPIN'}
+                        : eligibleCount === 0
+                          ? `TUTTI ASSENTI IL ${activeDayConfig.label}`
+                          : 'START SPIN'}
               </span>
             </button>
           )}

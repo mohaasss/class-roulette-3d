@@ -8,6 +8,7 @@ import {
 import type {
   AssignmentsByDay,
   CameraPreset,
+  CandidatePair,
   DayConfig,
   DayId,
   DayTransitionInfo,
@@ -19,9 +20,10 @@ import type {
 } from '../types/roulette';
 import { exportResultsToCsv } from '../utils/csvExport';
 import { deduplicateNames } from '../utils/parser';
-import { createSpinPlan } from '../utils/rng';
+import { createSpinPlan, pickTwoCandidates } from '../utils/rng';
 import {
   createEmptyAssignments,
+  createEmptyUnavailableByDay,
   loadPersistedState,
   savePersistedState,
 } from '../utils/storage';
@@ -45,6 +47,20 @@ function deriveFirstOpenDay(assignments: AssignmentsByDay): DayId | null {
   return null;
 }
 
+function isPairValidForPool(
+  pair: CandidatePair | null,
+  eligible: readonly string[],
+): boolean {
+  if (!pair || eligible.length === 0) return false;
+  if (!eligible.includes(pair.redCandidate) || !eligible.includes(pair.blackCandidate)) {
+    return false;
+  }
+  if (eligible.length >= 2 && pair.redCandidate === pair.blackCandidate) {
+    return false;
+  }
+  return true;
+}
+
 export function useClassRoulette() {
   const [persisted, setPersisted] = useState<PersistedAppState>(() => {
     const loaded = loadPersistedState();
@@ -59,6 +75,7 @@ export function useClassRoulette() {
   const [activeSimulation, setActiveSimulation] =
     useState<PhysicsSimulation | null>(null);
   const [activePlan, setActivePlan] = useState<SpinPlan | null>(null);
+  const [pendingPair, setPendingPair] = useState<CandidatePair | null>(null);
   const [spinPhase, setSpinPhase] = useState<SpinPhase>('idle');
   const [lastResultPlan, setLastResultPlan] = useState<SpinPlan | null>(null);
   const [dayTransition, setDayTransition] = useState<DayTransitionInfo | null>(
@@ -151,6 +168,66 @@ export function useClassRoulette() {
   const canEditParticipants =
     persisted.history.length === 0 && !isSpinning && lastResultPlan === null;
 
+  const eligibleParticipants = useMemo(() => {
+    const absentSet = new Set(persisted.unavailableByDay[activeDay] ?? []);
+    return persisted.availableParticipants.filter((name) => !absentSet.has(name));
+  }, [activeDay, persisted.availableParticipants, persisted.unavailableByDay]);
+
+  // Keep a valid pre-drawn Rosso vs Nero pair ready before START SPIN
+  useEffect(() => {
+    if (allSlotsCompleted || eligibleParticipants.length === 0) {
+      setPendingPair((prev) => (prev === null ? null : null));
+      return;
+    }
+    setPendingPair((prev) =>
+      isPairValidForPool(prev, eligibleParticipants)
+        ? prev
+        : pickTwoCandidates(eligibleParticipants),
+    );
+  }, [allSlotsCompleted, eligibleParticipants]);
+
+  const shufflePendingPair = useCallback(() => {
+    if (
+      isSpinning ||
+      lastResultPlan !== null ||
+      dayTransition !== null ||
+      allSlotsCompleted ||
+      eligibleParticipants.length < 2
+    ) {
+      return;
+    }
+    soundEngine.playUiClick();
+    setPendingPair(pickTwoCandidates(eligibleParticipants));
+  }, [
+    allSlotsCompleted,
+    dayTransition,
+    eligibleParticipants,
+    isSpinning,
+    lastResultPlan,
+  ]);
+
+  const toggleParticipantAbsence = useCallback(
+    (dayId: DayId, studentName: string) => {
+      if (isSpinning) return;
+      soundEngine.playUiClick();
+      setPersisted((prev) => {
+        const current = prev.unavailableByDay[dayId] ?? [];
+        const exists = current.includes(studentName);
+        const nextForDay = exists
+          ? current.filter((n) => n !== studentName)
+          : [...current, studentName];
+        return {
+          ...prev,
+          unavailableByDay: {
+            ...prev.unavailableByDay,
+            [dayId]: nextForDay,
+          },
+        };
+      });
+    },
+    [isSpinning],
+  );
+
   // Inspection tab in SidePanel (allows viewing any day's slots without altering chronological draw order)
   const inspectDay = useCallback(
     (dayId: DayId) => {
@@ -186,10 +263,17 @@ export function useClassRoulette() {
         return;
       }
       const { names: cleaned } = deduplicateNames(names);
+      const validSet = new Set(cleaned);
       setPersisted((prev) => ({
         ...prev,
         participants: cleaned,
         availableParticipants: cleaned,
+        unavailableByDay: {
+          '11/12': (prev.unavailableByDay['11/12'] ?? []).filter((n) => validSet.has(n)),
+          '14/12': (prev.unavailableByDay['14/12'] ?? []).filter((n) => validSet.has(n)),
+          '18/12': (prev.unavailableByDay['18/12'] ?? []).filter((n) => validSet.has(n)),
+          '21/12': (prev.unavailableByDay['21/12'] ?? []).filter((n) => validSet.has(n)),
+        },
       }));
       setIsSetupOpen(false);
       showToast(
@@ -250,13 +334,22 @@ export function useClassRoulette() {
       }
 
       setPersisted((prev) => {
+        const oldName = prev.participants[index];
         const nextList = prev.participants.map((p, idx) =>
           idx === index ? cleaned : p,
         );
+        const replaceName = (list: readonly string[]) =>
+          list.map((n) => (n === oldName ? cleaned : n));
         return {
           ...prev,
           participants: nextList,
           availableParticipants: nextList,
+          unavailableByDay: {
+            '11/12': replaceName(prev.unavailableByDay['11/12'] ?? []),
+            '14/12': replaceName(prev.unavailableByDay['14/12'] ?? []),
+            '18/12': replaceName(prev.unavailableByDay['18/12'] ?? []),
+            '21/12': replaceName(prev.unavailableByDay['21/12'] ?? []),
+          },
         };
       });
       return { ok: true };
@@ -268,11 +361,20 @@ export function useClassRoulette() {
     (index: number) => {
       if (!canEditParticipants) return;
       setPersisted((prev) => {
+        const removedName = prev.participants[index];
         const nextList = prev.participants.filter((_, idx) => idx !== index);
+        const dropName = (list: readonly string[]) =>
+          list.filter((n) => n !== removedName);
         return {
           ...prev,
           participants: nextList,
           availableParticipants: nextList,
+          unavailableByDay: {
+            '11/12': dropName(prev.unavailableByDay['11/12'] ?? []),
+            '14/12': dropName(prev.unavailableByDay['14/12'] ?? []),
+            '18/12': dropName(prev.unavailableByDay['18/12'] ?? []),
+            '21/12': dropName(prev.unavailableByDay['21/12'] ?? []),
+          },
         };
       });
     },
@@ -281,13 +383,19 @@ export function useClassRoulette() {
 
   // Launch a spin for an explicit chronological day/slot
   const launchSpinInternal = useCallback(
-    (dayId: DayId, slotNumber: number, available: readonly string[]) => {
+    (
+      dayId: DayId,
+      slotNumber: number,
+      eligible: readonly string[],
+      candidates?: CandidatePair | null,
+    ) => {
       const plan = createSpinPlan({
-        availableParticipants: available,
+        availableParticipants: eligible,
         dayId,
         slotNumber,
         wheelStartAngle: wheelAngleRef.current,
         ballStartAngle: wheelAngleRef.current + Math.PI * 0.72,
+        candidates,
       });
 
       const sim = createPhysicsSimulation(plan);
@@ -328,6 +436,13 @@ export function useClassRoulette() {
       return;
     }
 
+    if (eligibleParticipants.length === 0) {
+      showToast(
+        `Nessun partecipante disponibile per il ${chronologicalDay} (controlla le assenze).`,
+      );
+      return;
+    }
+
     const cfg = getDayConfigById(chronologicalDay);
     const assignedCount = persisted.assignments[chronologicalDay].length;
     if (assignedCount >= cfg.totalSlots) {
@@ -336,14 +451,16 @@ export function useClassRoulette() {
     }
 
     const nextSlot = assignedCount + 1;
-    launchSpinInternal(chronologicalDay, nextSlot, persisted.availableParticipants);
+    launchSpinInternal(chronologicalDay, nextSlot, eligibleParticipants, pendingPair);
   }, [
     dayTransition,
+    eligibleParticipants,
     isSpinning,
     lastResultPlan,
     launchSpinInternal,
+    pendingPair,
     persisted.assignments,
-    persisted.availableParticipants,
+    persisted.availableParticipants.length,
     persisted.participants.length,
     showToast,
   ]);
@@ -405,15 +522,19 @@ export function useClassRoulette() {
         }
         respinTimerRef.current = window.setTimeout(() => {
           const latest = persistedRef.current;
-          if (latest.availableParticipants.length === 0) return;
           const chronologicalDay = deriveFirstOpenDay(latest.assignments);
           if (!chronologicalDay) return;
-          const slotNum = latest.assignments[chronologicalDay].length + 1;
-          launchSpinInternal(
-            chronologicalDay,
-            slotNum,
-            latest.availableParticipants,
+          const absentSet = new Set(latest.unavailableByDay[chronologicalDay] ?? []);
+          const eligible = latest.availableParticipants.filter(
+            (name) => !absentSet.has(name),
           );
+          if (eligible.length === 0) {
+            setLastResultPlan(null);
+            setSpinPhase('idle');
+            return;
+          }
+          const slotNum = latest.assignments[chronologicalDay].length + 1;
+          launchSpinInternal(chronologicalDay, slotNum, eligible);
         }, 2300);
         return;
       }
@@ -679,6 +800,7 @@ export function useClassRoulette() {
       participants: [],
       availableParticipants: [],
       assignments: createEmptyAssignments(),
+      unavailableByDay: createEmptyUnavailableByDay(),
       history: [],
       selectedDay: '11/12',
     }));
@@ -699,6 +821,8 @@ export function useClassRoulette() {
     currentSlotNumber,
     activeSimulation,
     activePlan,
+    pendingPair,
+    eligibleParticipants,
     spinPhase,
     lastResultPlan,
     dayTransition,
@@ -726,6 +850,8 @@ export function useClassRoulette() {
     addSingleParticipant,
     renameParticipant,
     removeParticipant,
+    shufflePendingPair,
+    toggleParticipantAbsence,
     startSpin,
     handleSpinProgress,
     handleSpinComplete,

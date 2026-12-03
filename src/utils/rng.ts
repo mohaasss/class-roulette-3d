@@ -1,5 +1,5 @@
 import { SECTOR_COUNT, WHEEL_SECTORS } from '../constants/wheel';
-import type { DayId, SpinPlan } from '../types/roulette';
+import type { CandidatePair, DayId, SpinPlan } from '../types/roulette';
 
 /**
  * Unbiased cryptographic uniform integer in [0, maxExclusive).
@@ -84,6 +84,7 @@ export function createSpinPlan(params: {
   slotNumber: number;
   wheelStartAngle: number;
   ballStartAngle: number;
+  candidates?: CandidatePair | null;
 }): SpinPlan {
   const {
     availableParticipants,
@@ -91,9 +92,11 @@ export function createSpinPlan(params: {
     slotNumber,
     wheelStartAngle,
     ballStartAngle,
+    candidates,
   } = params;
 
-  const { redCandidate, blackCandidate } = pickTwoCandidates(availableParticipants);
+  const { redCandidate, blackCandidate } =
+    candidates ?? pickTwoCandidates(availableParticipants);
   const winningSectorIndex = cryptoRandomInt(SECTOR_COUNT);
   const sector = WHEEL_SECTORS[winningSectorIndex];
 

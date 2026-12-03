@@ -1,10 +1,23 @@
 import { DAY_ORDER } from '../constants/wheel';
-import type { AssignmentsByDay, PersistedAppState } from '../types/roulette';
+import type {
+  AssignmentsByDay,
+  PersistedAppState,
+  UnavailableByDay,
+} from '../types/roulette';
 
 const STORAGE_KEY = 'class_roulette_3d_las_vegas_v1';
 const CURRENT_VERSION = 1;
 
 export function createEmptyAssignments(): AssignmentsByDay {
+  return {
+    '11/12': [],
+    '14/12': [],
+    '18/12': [],
+    '21/12': [],
+  };
+}
+
+export function createEmptyUnavailableByDay(): UnavailableByDay {
   return {
     '11/12': [],
     '14/12': [],
@@ -19,6 +32,7 @@ export function createInitialAppState(): PersistedAppState {
     participants: [],
     availableParticipants: [],
     assignments: createEmptyAssignments(),
+    unavailableByDay: createEmptyUnavailableByDay(),
     history: [],
     selectedDay: '11/12',
     soundEnabled: true,
@@ -54,6 +68,18 @@ export function loadPersistedState(): PersistedAppState {
       }
     }
 
+    const unavailableByDay = createEmptyUnavailableByDay();
+    if (parsed.unavailableByDay && typeof parsed.unavailableByDay === 'object') {
+      for (const dayId of DAY_ORDER) {
+        const list = parsed.unavailableByDay[dayId];
+        if (Array.isArray(list)) {
+          unavailableByDay[dayId] = list.filter(
+            (p): p is string => typeof p === 'string',
+          );
+        }
+      }
+    }
+
     const history = Array.isArray(parsed.history) ? parsed.history : [];
     const selectedDay =
       parsed.selectedDay && DAY_ORDER.includes(parsed.selectedDay)
@@ -75,6 +101,7 @@ export function loadPersistedState(): PersistedAppState {
       participants,
       availableParticipants,
       assignments,
+      unavailableByDay,
       history,
       selectedDay,
       soundEnabled,

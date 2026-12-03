@@ -85,13 +85,16 @@ export default function App() {
               allSlotsCompleted={roulette.allSlotsCompleted}
               participantsCount={roulette.state.participants.length}
               availableCount={roulette.state.availableParticipants.length}
+              eligibleCount={roulette.eligibleParticipants.length}
               spinPhase={roulette.spinPhase}
               isSpinning={roulette.isSpinning}
               activePlan={roulette.activePlan}
+              pendingPair={roulette.pendingPair}
               lastResultPlan={roulette.lastResultPlan}
               liveBall={roulette.liveBall}
               cameraPreset={roulette.state.cameraPreset}
               onChangeCameraPreset={roulette.setCameraPreset}
+              onShufflePair={roulette.shufflePendingPair}
               onStartSpin={roulette.startSpin}
               onNextDraw={roulette.nextDraw}
               onOpenSetup={() => roulette.setIsSetupOpen(true)}
@@ -108,6 +111,7 @@ export default function App() {
             currentSlotNumber={roulette.currentSlotNumber}
             viewedDay={roulette.state.selectedDay}
             assignments={roulette.state.assignments}
+            unavailableByDay={roulette.state.unavailableByDay}
             totalAssignedSlots={roulette.totalAssignedSlots}
             remainingSlots={roulette.remainingSlots}
             completionPercent={roulette.completionPercent}
@@ -118,6 +122,7 @@ export default function App() {
             isSpinning={roulette.isSpinning}
             historyCount={roulette.state.history.length}
             onInspectDay={roulette.inspectDay}
+            onToggleAbsence={roulette.toggleParticipantAbsence}
             onOpenSetup={() => roulette.setIsSetupOpen(true)}
             onUndoLastDraw={roulette.undoLastDraw}
           />

@@ -78,11 +78,19 @@ export interface DayTransitionInfo {
 
 export type AssignmentsByDay = Record<DayId, SlotAssignment[]>;
 
+export type UnavailableByDay = Record<DayId, string[]>;
+
+export interface CandidatePair {
+  redCandidate: string;
+  blackCandidate: string;
+}
+
 export interface PersistedAppState {
   version: number;
   participants: string[];
   availableParticipants: string[];
   assignments: AssignmentsByDay;
+  unavailableByDay: UnavailableByDay;
   history: DrawHistoryEntry[];
   selectedDay: DayId;
   soundEnabled: boolean;

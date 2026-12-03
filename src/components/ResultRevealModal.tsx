@@ -149,6 +149,31 @@ export function ResultRevealModal({
             </div>
           </div>
 
+          {/* Duel Recap: Red vs Black */}
+          <div className="mt-3 flex w-full items-center justify-center gap-2 text-xs text-[#F7F3E9]/70">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 ${
+                isRed
+                  ? 'border-[#F87171]/60 bg-[#C8102E]/25 font-bold text-[#FECACA]'
+                  : 'border-white/10 bg-[#141418] text-[#F7F3E9]/55'
+              }`}
+            >
+              <span className="h-2 w-2 rounded-full bg-[#C8102E]" />
+              Rosso: {plan.redCandidate}
+            </span>
+            <span className="text-[#D4AF37]/60">vs</span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 ${
+                !isRed
+                  ? 'border-[#D4AF37]/60 bg-[#22201A] font-bold text-[#F3E5AB]'
+                  : 'border-white/10 bg-[#141418] text-[#F7F3E9]/55'
+              }`}
+            >
+              <span className="h-2 w-2 rounded-full border border-[#D4AF37]/70 bg-[#080808]" />
+              Nero: {plan.blackCandidate}
+            </span>
+          </div>
+
           {/* Assigned Day & Slot Details */}
           <div className="mt-4 grid w-full grid-cols-2 gap-3">
             <div className="rounded-xl border border-[#D4AF37]/25 bg-[#101014] px-3 py-2.5">

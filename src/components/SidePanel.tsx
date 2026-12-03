@@ -7,11 +7,18 @@ import {
   Search,
   Sparkles,
   Undo2,
+  UserCheck,
+  UserX,
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DAY_ORDER, DAY_SCHEDULE, TOTAL_SLOTS } from '../constants/wheel';
-import type { AssignmentsByDay, DayConfig, DayId } from '../types/roulette';
+import type {
+  AssignmentsByDay,
+  DayConfig,
+  DayId,
+  UnavailableByDay,
+} from '../types/roulette';
 
 interface SidePanelProps {
   activeDay: DayId;
@@ -19,6 +26,7 @@ interface SidePanelProps {
   currentSlotNumber: number | null;
   viewedDay: DayId;
   assignments: AssignmentsByDay;
+  unavailableByDay: UnavailableByDay;
   totalAssignedSlots: number;
   remainingSlots: number;
   completionPercent: number;
@@ -29,6 +37,7 @@ interface SidePanelProps {
   isSpinning: boolean;
   historyCount: number;
   onInspectDay: (dayId: DayId) => void;
+  onToggleAbsence: (dayId: DayId, studentName: string) => void;
   onOpenSetup: () => void;
   onUndoLastDraw: () => void;
 }
@@ -39,6 +48,7 @@ export function SidePanel({
   currentSlotNumber,
   viewedDay,
   assignments,
+  unavailableByDay,
   totalAssignedSlots,
   remainingSlots,
   completionPercent,
@@ -49,10 +59,26 @@ export function SidePanel({
   isSpinning,
   historyCount,
   onInspectDay,
+  onToggleAbsence,
   onOpenSetup,
   onUndoLastDraw,
 }: SidePanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
+
+  const viewedConfig = useMemo(
+    () => DAY_SCHEDULE.find((d) => d.id === viewedDay) ?? DAY_SCHEDULE[0],
+    [viewedDay],
+  );
+
+  const absentForViewedDay = useMemo(
+    () => new Set(unavailableByDay[viewedDay] ?? []),
+    [unavailableByDay, viewedDay],
+  );
+
+  const absentRemainingCount = useMemo(
+    () => availableParticipants.filter((name) => absentForViewedDay.has(name)).length,
+    [absentForViewedDay, availableParticipants],
+  );
 
   const filteredRemaining = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase('it-IT');
@@ -379,6 +405,25 @@ export function SidePanel({
               </div>
             )}
 
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] text-[#F7F3E9]/65">
+                <span>
+                  Disponibilità per{' '}
+                  <strong className="font-mono text-[#F3E5AB]">
+                    {viewedConfig.label}
+                  </strong>
+                </span>
+                {absentRemainingCount > 0 && (
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200">
+                    {absentRemainingCount} assenti
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] text-[#F7F3E9]/40">
+                Clicca per segnare assenza
+              </span>
+            </div>
+
             <div className="casino-scroll max-h-[250px] space-y-1.5 overflow-y-auto pr-1">
               {filteredRemaining.length === 0 ? (
                 <p className="py-5 text-center text-xs text-[#F7F3E9]/50">
@@ -387,19 +432,62 @@ export function SidePanel({
                     : 'Nessun risultato trovato.'}
                 </p>
               ) : (
-                filteredRemaining.map((name, idx) => (
-                  <div
-                    key={name}
-                    className="flex items-center justify-between rounded-lg border border-white/8 bg-[#121216] px-3 py-1.5 text-xs"
-                  >
-                    <span className="truncate font-medium text-[#F7F3E9]/90">
-                      {name}
-                    </span>
-                    <span className="ml-2 font-mono text-[10px] text-[#D4AF37]/60">
-                      #{idx + 1}
-                    </span>
-                  </div>
-                ))
+                filteredRemaining.map((name, idx) => {
+                  const isAbsent = absentForViewedDay.has(name);
+                  return (
+                    <div
+                      key={name}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
+                        isAbsent
+                          ? 'border-amber-500/30 bg-amber-500/8'
+                          : 'border-white/8 bg-[#121216]'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="font-mono text-[10px] text-[#D4AF37]/60">
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className={`truncate font-medium ${
+                            isAbsent
+                              ? 'text-[#F7F3E9]/45 line-through'
+                              : 'text-[#F7F3E9]/90'
+                          }`}
+                        >
+                          {name}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSpinning}
+                        onClick={() => onToggleAbsence(viewedDay, name)}
+                        title={
+                          isAbsent
+                            ? `Segna presente il ${viewedConfig.label}`
+                            : `Segna assente il ${viewedConfig.label}`
+                        }
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                          isAbsent
+                            ? 'border-amber-500/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                            : 'border-white/10 bg-white/[0.03] text-[#F7F3E9]/60 hover:border-[#D4AF37]/45 hover:text-[#F3E5AB]'
+                        }`}
+                      >
+                        {isAbsent ? (
+                          <>
+                            <UserX className="h-3 w-3" />
+                            <span>Assente</span>
+                          </>
+                        ) : (
+                          <>
+                            <UserCheck className="h-3 w-3" />
+                            <span>Presente</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })
               )}
             </div>
           </>
